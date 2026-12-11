@@ -1,4 +1,4 @@
-FROM python:3.11-slim-bookworm AS base
+FROM python:3.11-slim-trixie AS base
 LABEL maintainer="mario.bielert@tu-dresden.de"
 
 RUN useradd -m metricq
