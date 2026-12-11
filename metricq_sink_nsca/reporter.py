@@ -24,16 +24,7 @@ from dataclasses import fields as dataclass_fields
 from itertools import accumulate
 from math import isnan
 from socket import gethostname
-from typing import (
-    Any,
-    Callable,
-    Dict,
-    List,
-    Optional,
-    Set,
-    TypedDict,
-    TypeVar,
-)
+from typing import Any, Callable, Dict, List, Optional, Set, TypedDict, TypeVar
 
 import metricq
 from metricq import Timedelta, Timestamp
