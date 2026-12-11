@@ -84,12 +84,14 @@ class SubtaskProxy(Generic[Class]):
             )
 
     @overload
-    def __get__(self, instance: Class, _objtype: Type[Class] = None) -> Subtask[Class]:
-        ...
+    def __get__(
+        self, instance: Class, _objtype: Type[Class] = None
+    ) -> Subtask[Class]: ...
 
     @overload
-    def __get__(self, instance: None, _objtype: Type[Class]) -> "SubtaskProxy[Class]":
-        ...
+    def __get__(
+        self, instance: None, _objtype: Type[Class]
+    ) -> "SubtaskProxy[Class]": ...
 
     def __get__(self, instance: Optional[Class], _objtype=None):
         if instance is None:

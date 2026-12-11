@@ -320,8 +320,8 @@ class IgnoreShortTransitions(TransitionPostprocessor):
     ) -> State:
         try:
             squashed_states = history.squashed()
-            (_, current_duration) = next(squashed_states)
-            (previous_state, _) = next(squashed_states)
+            _, current_duration = next(squashed_states)
+            previous_state, _ = next(squashed_states)
 
             if current_duration < self._minimum_duration:
                 return previous_state
