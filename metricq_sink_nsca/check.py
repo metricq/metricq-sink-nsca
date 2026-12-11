@@ -139,7 +139,7 @@ class Check:
                         config=config.get("config", {}),
                     )
                     self._plugins[name] = plugin
-                    self._plugins_extra_metrics[name] = plugin.extra_metrics()
+                    self._plugins_extra_metrics[name] = set(plugin.extra_metrics())
                     logger.info(
                         f"Loaded plugin {name!r} for check {self._name} from {file}"
                     )
@@ -229,6 +229,7 @@ class Check:
                 if len(metrics):
                     header_part = f"{len(metrics)} metric(s) are {name}"
                     if state is not State.UNKNOWN and self._has_value_checks():
+                        assert self._value_check is not None
                         abnormal_range = self._value_check.range_by_state(state)
                         header_part += f" ({abnormal_range!s})"
 
@@ -243,6 +244,8 @@ class Check:
     def check_metric(self, metric: str, tv_pairs: Iterable[TvPair]) -> None:
         if metric not in self._metrics:
             raise ValueError(f'Metric "{metric}" not known to check "{self._name}"')
+
+        assert self._value_check is not None
 
         for timestamp, value in tv_pairs:
             state = (
@@ -290,6 +293,7 @@ class Check:
 
     def bump_timeout_check(self, metric: str, timestamp: Timestamp) -> None:
         if self._has_timeout_checks():
+            assert self._timeout_checks is not None
             try:
                 self._timeout_checks[metric].bump(timestamp)
             except KeyError:
@@ -308,6 +312,7 @@ class Check:
 
     def start(self) -> None:
         if self._has_timeout_checks():
+            assert self._timeout_checks is not None
             for check in self._timeout_checks.values():
                 check.start()
 
@@ -315,6 +320,7 @@ class Check:
 
     def cancel(self) -> None:
         if self._has_timeout_checks():
+            assert self._timeout_checks is not None
             for check in self._timeout_checks.values():
                 check.cancel()
 
