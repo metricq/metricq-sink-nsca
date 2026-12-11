@@ -28,7 +28,6 @@ from typing import (
     Any,
     Callable,
     Dict,
-    Iterable,
     List,
     Optional,
     Set,
@@ -40,6 +39,7 @@ import metricq
 from metricq import Timedelta, Timestamp
 
 from .check import Check, TvPair
+from .checkmk import CheckmkConfig, CheckmkWriter
 from .logging import get_logger
 from .override import Metric, Overrides
 from .report_queue import Report, ReportQueue
@@ -85,6 +85,12 @@ class CheckConfig(TypedDict):
 DEFAULT_HOSTNAME = gethostname()
 
 
+def _known_keys(config_class, config: dict) -> dict:
+    """Pick the keys of a config section that the dataclass knows, ignore the rest."""
+    known = {f.name for f in dataclass_fields(config_class)}
+    return {k: v for k, v in config.items() if k in known}
+
+
 class ReporterSink(metricq.DurableSink):
     """Sink that dispatches Nagios/Centreon check results via send_nsca."""
 
@@ -92,10 +98,11 @@ class ReporterSink(metricq.DurableSink):
         self._dry_run: bool = dry_run
 
         # these are configured after connecting, see _configure().
-        self._reporting_host: str = None
-        self._nsca_config: Optional[NscaConfig] = None
-        self._checks: Dict[str, Check] = dict()
-        self._check_configs: Dict[str] = dict()
+        self._reporting_host: str | None = None
+        self._nsca_config: NscaConfig | None = None
+        self._checkmk_writer: CheckmkWriter | None = None
+        self._checks: dict[str, Check] = dict()
+        self._check_configs: dict[str, CheckConfig] = dict()
         self._overrides: Overrides = Overrides.empty()
         self._has_value_checks: bool = False
         self._global_resend_interval: Optional[Timedelta] = None
@@ -116,7 +123,7 @@ class ReporterSink(metricq.DurableSink):
         self._checks = dict()
 
     def _collect_check_metrics(
-        self, name: str, config: dict, overrides: Overrides
+        self, name: str, config: CheckConfig, overrides: Overrides
     ) -> Set[Metric]:
         """Gather a set of all metrics defined for this check.
 
@@ -149,25 +156,23 @@ class ReporterSink(metricq.DurableSink):
         T = TypeVar("T")
 
         def config_get(
-            cfg_key: str, *, default: T, convert_with: Callable[[Any], T] = None
+            cfg_key: str, *, default: T, convert_with: Callable[[Any], T] | None = None
         ) -> T:
-            value: Optional[T] = config.get(cfg_key)
+            value: Optional[T | Any] = config.get(cfg_key)
             if value is None:
                 return default
-            else:
-                try:
-                    return value if convert_with is None else convert_with(value)
-                except ValueError as e:
-                    raise ValueError(
-                        f'Invalid config key "{cfg_key}"={value}: {e}'
-                    ) from e
+
+            try:
+                return value if convert_with is None else convert_with(value)
+            except ValueError as e:
+                raise ValueError(f'Invalid config key "{cfg_key}"={value}: {e}') from e
 
         metrics = self._collect_check_metrics(name, config, overrides=self._overrides)
 
         # extract ranges for warnable and critical values from the config,
         # each key is optional
         value_constraints = {
-            c: config[c]
+            c: config[c]  # type: ignore
             for c in (
                 "warning_below",
                 "warning_above",
@@ -261,6 +266,9 @@ class ReporterSink(metricq.DurableSink):
         await asyncio.gather(
             *(self._remove_check(name, timeout=1.0) for name in to_remove)
         )
+        if self._checkmk_writer is not None:
+            for name in to_remove:
+                self._checkmk_writer.remove(name)
 
         for name in to_add:
             self._add_check(name, updated_config[name])
@@ -313,29 +321,30 @@ class ReporterSink(metricq.DurableSink):
 
         self._send_reports_loop.start()
 
-    async def subscribe(self, metrics: Iterable[str], **kwargs) -> None:
-        return await super().subscribe(metrics=list(metrics), **kwargs)
-
     @metricq.rpc_handler("config")
     async def _configure(
         self,
         *,
         checks,
-        nsca: dict,
+        nsca: Optional[dict] = None,
+        checkmk: Optional[dict] = None,
         reporting_host: str = DEFAULT_HOSTNAME,
         resend_interval: str = "3min",
         overrides: Optional[dict] = None,
         **_kwargs,
     ) -> None:
+        if nsca is None and checkmk is None:
+            raise ValueError('Configuration needs an "nsca" or a "checkmk" section')
+
         self._reporting_host = reporting_host
-        self._nsca_config = NscaConfig(
-            **{
-                cfg_key: v
-                for cfg_key, v in nsca.items()
-                # ignore unknown keys in NSCA config
-                if cfg_key in set(f.name for f in dataclass_fields(NscaConfig))
-            }
+        self._nsca_config = (
+            NscaConfig(**_known_keys(NscaConfig, nsca)) if nsca is not None else None
         )
+        if checkmk is not None:
+            checkmk_config = CheckmkConfig(**_known_keys(CheckmkConfig, checkmk))
+            self._checkmk_writer = CheckmkWriter(self.token, checkmk_config)
+        else:
+            self._checkmk_writer = None
 
         if overrides is not None:
             try:
@@ -402,8 +411,24 @@ class ReporterSink(metricq.DurableSink):
     async def on_data(self, _metric, _timestamp, _value):
         """Functionality implemented in _on_data_chunk"""
 
+    def _write_checkmk_reports(self, reports: list[Report]) -> None:
+        if not reports or self._checkmk_writer is None:
+            return
+
+        logger.info("Writing {} report(s) for Checkmk", len(reports))
+
+        if self._dry_run:
+            return
+
+        try:
+            self._checkmk_writer.update(reports)
+        except OSError:
+            logger.exception(
+                "Failed to write Checkmk local checks to {}", self._checkmk_writer.path
+            )
+
     async def _send_reports(self, *reports: NscaReport):
-        if not reports:
+        if not reports or self._nsca_config is None:
             return
 
         logger.info("Sending {} NSCA report(s)", len(reports))
@@ -430,6 +455,7 @@ class ReporterSink(metricq.DurableSink):
                 )
             )
             report_blocks.append(block)
+        assert self._nsca_config
         nsca: NscaConfig = self._nsca_config
         proc = await asyncio.create_subprocess_exec(
             nsca.executable,
@@ -478,16 +504,21 @@ class ReporterSink(metricq.DurableSink):
     @subtask
     async def _send_reports_loop(self):
         while True:
-            report: Report
             reports = [
-                NscaReport(
-                    host=self._reporting_host,
-                    service=report.service,
-                    state=report.state,
-                    message=report.message,
-                )
+                report
                 async for report in self._report_queue.batch(
                     timeout=Timedelta.from_s(5)
                 )
             ]
-            await self._send_reports(*reports)
+            self._write_checkmk_reports(reports)
+            await self._send_reports(
+                *(
+                    NscaReport(
+                        host=self._reporting_host,
+                        service=report.service,
+                        state=report.state,
+                        message=report.message,
+                    )
+                    for report in reports
+                )
+            )

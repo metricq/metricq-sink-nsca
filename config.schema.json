@@ -64,6 +64,21 @@
         }
       }
     },
+    "checkmk": {
+      "type": "object",
+      "description": "Write check results as Checkmk local checks, to be picked up by an agent script on the host. May be used instead of or in addition to `nsca`.",
+      "properties": {
+        "directory": {
+          "type": "string",
+          "description": "Directory into which the local check file of this sink is written (default: /var/lib/metricq-checkmk)"
+        },
+        "max_age": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds after which the agent script reports the services of this sink as UNKNOWN if the file was not refreshed (default: 900)"
+        }
+      }
+    },
     "resend_interval": {
         "$ref": "#/definitions/resend_interval"
     },
