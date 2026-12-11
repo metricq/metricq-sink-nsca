@@ -268,7 +268,13 @@ class ReporterSink(metricq.DurableSink):
         )
         if self._checkmk_writer is not None:
             for name in to_remove:
-                self._checkmk_writer.remove(name)
+                try:
+                    await self._checkmk_writer.remove(name)
+                except OSError:
+                    logger.exception(
+                        "Failed to update Checkmk local checks at {}",
+                        self._checkmk_writer.path,
+                    )
 
         for name in to_add:
             self._add_check(name, updated_config[name])
@@ -411,7 +417,7 @@ class ReporterSink(metricq.DurableSink):
     async def on_data(self, _metric, _timestamp, _value):
         """Functionality implemented in _on_data_chunk"""
 
-    def _write_checkmk_reports(self, reports: list[Report]) -> None:
+    async def _write_checkmk_reports(self, reports: list[Report]) -> None:
         if not reports or self._checkmk_writer is None:
             return
 
@@ -421,7 +427,7 @@ class ReporterSink(metricq.DurableSink):
             return
 
         try:
-            self._checkmk_writer.update(reports)
+            await self._checkmk_writer.update(reports)
         except OSError:
             logger.exception(
                 "Failed to write Checkmk local checks to {}", self._checkmk_writer.path
@@ -510,7 +516,7 @@ class ReporterSink(metricq.DurableSink):
                     timeout=Timedelta.from_s(5)
                 )
             ]
-            self._write_checkmk_reports(reports)
+            await self._write_checkmk_reports(reports)
             await self._send_reports(
                 *(
                     NscaReport(

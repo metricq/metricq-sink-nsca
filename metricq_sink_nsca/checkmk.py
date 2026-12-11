@@ -12,6 +12,7 @@ Each file always contains the *current* state of every service of this sink,
 because a Checkmk agent output is a snapshot, not a stream of events.
 """
 
+import asyncio
 import os
 import re
 import tempfile
@@ -56,19 +57,20 @@ class CheckmkWriter:
         self._path = Path(config.directory) / f"{safe}.local"
         self._max_age = config.max_age
         self._services: dict[str, Report] = dict()
+        self._write_lock = asyncio.Lock()
 
     @property
     def path(self) -> Path:
         return self._path
 
-    def update(self, reports: list[Report]) -> None:
+    async def update(self, reports: list[Report]) -> None:
         for report in reports:
             self._services[report.service] = report
-        self.write()
+        await self.write()
 
-    def remove(self, service: str) -> None:
+    async def remove(self, service: str) -> None:
         if self._services.pop(service, None) is not None:
-            self.write()
+            await self.write()
 
     def render(self) -> str:
         lines = [f"# max_age={self._max_age}"]
@@ -78,14 +80,26 @@ class CheckmkWriter:
         )
         return "\n".join(lines) + "\n"
 
-    def write(self) -> None:
+    async def write(self) -> None:
+        """Write the current state without blocking the event loop.
+
+        The content is rendered on the event loop, only the file IO happens in
+        a worker thread.  The lock keeps writes in order, so an older snapshot
+        can never replace a newer one.
+        """
+        async with self._write_lock:
+            content = self.render()
+            await asyncio.to_thread(self._write_file, content)
+        logger.debug("Wrote {} service(s) to {}", len(self._services), self._path)
+
+    def _write_file(self, content: str) -> None:
         """Atomically replace the file, so the agent never sees a partial one."""
         directory = self._path.parent
         directory.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".local")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(self.render())
+                f.write(content)
             # the agent script runs as a different user
             os.chmod(tmp, 0o644)
             os.replace(tmp, self._path)
@@ -95,7 +109,6 @@ class CheckmkWriter:
             except FileNotFoundError:
                 pass
             raise
-        logger.debug("Wrote {} service(s) to {}", len(self._services), self._path)
 
 
 __all__ = ["CheckmkConfig", "CheckmkWriter", "format_local_check_line"]
