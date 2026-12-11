@@ -33,8 +33,7 @@ logger = get_logger(__name__)
 class TimeoutCallback(Protocol):
     def __call__(
         self, *, timeout: Timedelta, last_timestamp: Optional[Timestamp]
-    ) -> None:
-        ...
+    ) -> None: ...
 
 
 class TimeoutCheck:

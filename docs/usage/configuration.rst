@@ -42,6 +42,11 @@ Top-level configuration
 
 :code:`nsca`
     A dictionary of :ref:`NSCA host settings`.
+    Optional if :code:`checkmk` is given.
+
+:code:`checkmk`
+    A dictionary of :ref:`Checkmk settings`.
+    Optional if :code:`nsca` is given; both can be used at the same time.
 
 .. _checks:
 
@@ -303,6 +308,32 @@ These settings tell the reporter where it should send its check results and how 
 
     Default:
         :literal:`"/etc/nsca/send_nsca.cfg"`
+
+Checkmk settings
+^^^^^^^^^^^^^^^^
+
+Instead of sending reports via NSCA, the sink can maintain a file in the format of
+`Checkmk local checks <https://docs.checkmk.com/latest/en/localchecks.html>`_.
+Each check becomes one service whose name is the name of the check.
+The file always contains the current state of all services of this sink and is rewritten atomically
+whenever a report is due.
+An agent script on the host prints all :literal:`*.local` files of the directory in a :literal:`<<<local>>>` section;
+:code:`reporting_host` is not used.
+
+:code:`directory` (`string`)
+    Directory into which :literal:`<token>.local` is written.
+    It needs to be writable by the sink and readable by the agent script.
+
+    Default:
+        :literal:`"/var/lib/metricq-checkmk"`
+
+:code:`max_age` (`integer`)
+    Seconds after which the agent script reports all services of the file as :literal:`UNKNOWN`
+    if it was not refreshed, e.g. because the sink is dead.
+    Choose a value well above the :ref:`resend interval<resend_interval>`.
+
+    Default:
+        :literal:`900`
 
 .. _override-configuration:
 
